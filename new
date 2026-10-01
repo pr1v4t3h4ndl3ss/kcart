@@ -1,16 +1,3 @@
---[[
-	Fluent UI Library - MeoXal AutoSave Edition
-	Features:
-	- Native Auto-Config & Auto-Save: Every Toggle, Slider, Dropdown, Keybind & Input auto-saves into MeoXal/[Player]_[Game].json
-	- Native Auto-Load: Automatically restores all saved states upon Window creation
-	- Zero Boilerplate: No Hook or AutoConfig code needed in game scripts
-	- Fixed Minimize Keybind: Key picking no longer triggers false minimization
-	- Built-in Floating Toggle Button: Ergonomic draggable button on PC/Mobile ensures UI is never lost
-	- Safe JSON Serialization: Prevents crash when handling EnumItem or non-serializable objects
-]]
-
---9
-
 local Lighting = game:GetService("Lighting")
 local RunService = game:GetService("RunService")
 local LocalPlayer = game:GetService("Players").LocalPlayer
@@ -34,6 +21,78 @@ end
 local RenderStepped = RunService.RenderStepped
 
 local ProtectGui = protectgui or (syn and syn.protect_gui) or function() end
+
+-- ====================================================================
+-- 🔄 MASTER LIFECYCLE & AUTO-JANITOR (Zero-Ghost Hot-Reload Architecture)
+-- ====================================================================
+if getgenv()._FluentMasterCleanup and type(getgenv()._FluentMasterCleanup) == "function" then
+	pcall(getgenv()._FluentMasterCleanup)
+end
+
+getgenv()._FluentMasterEpoch = (getgenv()._FluentMasterEpoch or 0) + 1
+local LibraryEpoch = getgenv()._FluentMasterEpoch
+
+local MasterRuntime = {
+	Connections = {},
+	Threads = {},
+	Instances = {},
+	Cleanups = {},
+}
+
+local function IsActive()
+	return getgenv()._FluentMasterEpoch == LibraryEpoch
+end
+
+local function SafeConnect(signal, callback)
+	local conn = signal:Connect(callback)
+	table.insert(MasterRuntime.Connections, conn)
+	return conn
+end
+
+local function SafeSpawn(fn)
+	local th
+	th = task.spawn(function(...)
+		if getgenv()._FluentMasterEpoch == LibraryEpoch then
+			fn(...)
+		end
+	end)
+	table.insert(MasterRuntime.Threads, th)
+	return th
+end
+
+local function AddCleanup(cb)
+	if type(cb) == "function" then
+		table.insert(MasterRuntime.Cleanups, cb)
+	end
+end
+
+local function MasterCleanup()
+	for _, cb in ipairs(MasterRuntime.Cleanups) do
+		pcall(cb)
+	end
+	table.clear(MasterRuntime.Cleanups)
+
+	for _, conn in ipairs(MasterRuntime.Connections) do
+		pcall(function() conn:Disconnect() end)
+	end
+	table.clear(MasterRuntime.Connections)
+
+	for _, th in ipairs(MasterRuntime.Threads) do
+		pcall(function() task.cancel(th) end)
+	end
+	table.clear(MasterRuntime.Threads)
+
+	for _, inst in ipairs(MasterRuntime.Instances) do
+		pcall(function() inst:Destroy() end)
+	end
+	table.clear(MasterRuntime.Instances)
+
+	if getgenv()._FluentCurrentLibrary and getgenv()._FluentCurrentLibrary.Destroy then
+		pcall(function() getgenv()._FluentCurrentLibrary:Destroy() end)
+	end
+end
+
+getgenv()._FluentMasterCleanup = MasterCleanup
 
 local Themes = {
 	Names = {
@@ -805,6 +864,39 @@ local Library = {
 	SectionBgTransparency = 0.85,
 	ActiveToggles = {},
 }
+
+Library.Epoch = LibraryEpoch
+Library.Runtime = MasterRuntime
+
+function Library:IsActive()
+	return IsActive()
+end
+
+function Library:SafeConnect(signal, callback)
+	if typeof(self) ~= "table" or not self.CreateWindow then
+		callback = signal
+		signal = self
+	end
+	return SafeConnect(signal, callback)
+end
+
+function Library:SafeSpawn(fn)
+	if typeof(self) == "function" then
+		fn = self
+	end
+	return SafeSpawn(fn)
+end
+
+function Library:AddCleanup(cb)
+	if typeof(self) == "function" then
+		cb = self
+	end
+	return AddCleanup(cb)
+end
+
+function Library:Cleanup()
+	return MasterCleanup()
+end
 
 local function isMotor(value)
 	local motorType = tostring(value):match("^Motor%((.+)%)$")
@@ -8775,28 +8867,36 @@ end
 
 
 Library.CreateWindow = function(self, Config)
-
-
 	assert(Config.Title, "Window - Missing Title")
 
-
-
-
-
-	if Library.Window then
-
-
-		print("You cannot create more than one window.")
-
-
-		return
-
-
+	-- 🧹 AUTO-CLEANUP: Tự động hủy UI cũ & các tài nguyên cũ nếu đang tồn tại
+	if getgenv()._FluentCurrentLibrary and typeof(getgenv()._FluentCurrentLibrary) == "table" and getgenv()._FluentCurrentLibrary ~= Library then
+		pcall(function()
+			if getgenv()._FluentCurrentLibrary.Destroy then
+				getgenv()._FluentCurrentLibrary:Destroy()
+			end
+		end)
 	end
 
+	if Library.Window then
+		pcall(function()
+			Library:Destroy()
+		end)
+	end
 
+	-- Quét sạch mọi Floating Button mồ côi từ lần chạy trước
+	pcall(function()
+		local function cleanOrphans(container)
+			if not container then return end
+			local existingToggle = container:FindFirstChild("Fluent_FloatingToggle")
+			if existingToggle then existingToggle:Destroy() end
+		end
+		if gethui then cleanOrphans(gethui()) end
+		if game:GetService("CoreGui") then cleanOrphans(game:GetService("CoreGui")) end
+		if LocalPlayer and LocalPlayer:FindFirstChild("PlayerGui") then cleanOrphans(LocalPlayer.PlayerGui) end
+	end)
 
-
+	getgenv()._FluentCurrentLibrary = Library
 
 	Library.AutoConfig = (Config.AutoConfig == true or Config.AutoSave == true)
 	Library.ConfigFolder = Config.Folder or "MeoXal"
@@ -8969,6 +9069,7 @@ Library.CreateWindow = function(self, Config)
 				gui.DisplayOrder = 999999
 				gui.ZIndexBehavior = Enum.ZIndexBehavior.Global
 				gui.Parent = parentContainer
+				Library.FloatingGUI = gui
 
 				local btn = Instance.new("ImageButton")
 				btn.Name = "ToggleBtn"
@@ -9616,33 +9717,85 @@ end
 
 
 
-function Library:Destroy()
+Library.UnloadCallbacks = Library.UnloadCallbacks or {}
 
+function Library:OnUnload(callback)
+	if type(callback) == "function" then
+		table.insert(Library.UnloadCallbacks, callback)
+	end
+end
+
+function Library:Destroy()
+	Library.Unloaded = true
+
+	-- Thực thi các callback dọn dẹp do script đăng ký
+	if Library.UnloadCallbacks then
+		for _, cb in ipairs(Library.UnloadCallbacks) do
+			pcall(cb)
+		end
+		table.clear(Library.UnloadCallbacks)
+	end
+
+	-- Dọn dẹp toàn bộ kết nối và thread trong MasterRuntime
+	if MasterRuntime then
+		for _, conn in ipairs(MasterRuntime.Connections) do
+			pcall(function() conn:Disconnect() end)
+		end
+		table.clear(MasterRuntime.Connections)
+
+		for _, th in ipairs(MasterRuntime.Threads) do
+			pcall(function() task.cancel(th) end)
+		end
+		table.clear(MasterRuntime.Threads)
+
+		for _, inst in ipairs(MasterRuntime.Instances) do
+			pcall(function() inst:Destroy() end)
+		end
+		table.clear(MasterRuntime.Instances)
+	end
 
 	if Library.Window then
-
-
-		Library.Unloaded = true
-
-
-		if Library.UseAcrylic then
-
-
-			Library.Window.AcrylicPaint.Model:Destroy()
-
-
+		if Library.UseAcrylic and Library.Window.AcrylicPaint and Library.Window.AcrylicPaint.Model then
+			pcall(function()
+				Library.Window.AcrylicPaint.Model:Destroy()
+			end)
 		end
-
 
 		Creator.Disconnect()
 
+		if Library.GUI then
+			pcall(function()
+				Library.GUI:Destroy()
+			end)
+			Library.GUI = nil
+		end
 
-		Library.GUI:Destroy()
-
-
+		Library.Window = nil
 	end
 
+	-- Hủy nút tròn nổi (Floating Button)
+	if Library.FloatingGUI then
+		pcall(function()
+			Library.FloatingGUI:Destroy()
+		end)
+		Library.FloatingGUI = nil
+	end
 
+	-- Quét sạch mọi Floating Toggle mồ côi
+	pcall(function()
+		local function cleanFloating(container)
+			if not container then return end
+			local existing = container:FindFirstChild("Fluent_FloatingToggle")
+			if existing then existing:Destroy() end
+		end
+		if gethui then cleanFloating(gethui()) end
+		if game:GetService("CoreGui") then cleanFloating(game:GetService("CoreGui")) end
+		if LocalPlayer and LocalPlayer:FindFirstChild("PlayerGui") then cleanFloating(LocalPlayer.PlayerGui) end
+	end)
+
+	if getgenv()._FluentCurrentLibrary == Library then
+		getgenv()._FluentCurrentLibrary = nil
+	end
 end
 
 
