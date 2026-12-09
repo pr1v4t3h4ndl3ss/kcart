@@ -6521,6 +6521,619 @@ ElementsTable.Input = (function()
 	return Element
 end)()
 
+ElementsTable.Priority = (function()
+	local Element = {}
+	Element.__index = Element
+	Element.__type = "Priority"
+	local New = Creator.New
+
+	local function buildNormalizedOrder(values, rawInput)
+		local validSet = {}
+		local baseList = {}
+		for _, v in ipairs(values or {}) do
+			if type(v) == "string" and v ~= "" and not validSet[v] then
+				validSet[v] = true
+				table.insert(baseList, v)
+			end
+		end
+
+		local result = {}
+		local seen = {}
+
+		if type(rawInput) == "table" then
+			-- Detect array vs priority-score dictionary
+			local isArray = (#rawInput > 0)
+			if isArray then
+				for _, name in ipairs(rawInput) do
+					if type(name) == "string" and validSet[name] and not seen[name] then
+						seen[name] = true
+						table.insert(result, name)
+					end
+				end
+			else
+				local pairsList = {}
+				for k, v in pairs(rawInput) do
+					if type(k) == "string" and validSet[k] and tonumber(v) then
+						table.insert(pairsList, { name = k, score = tonumber(v) })
+					end
+				end
+				if #pairsList > 0 then
+					table.sort(pairsList, function(a, b)
+						if a.score ~= b.score then
+							return a.score > b.score
+						end
+						return a.name < b.name
+					end)
+					for _, item in ipairs(pairsList) do
+						if not seen[item.name] then
+							seen[item.name] = true
+							table.insert(result, item.name)
+						end
+					end
+				end
+			end
+		end
+
+		for _, name in ipairs(baseList) do
+			if not seen[name] then
+				seen[name] = true
+				table.insert(result, name)
+			end
+		end
+
+		return result
+	end
+
+	local function buildScores(orderList)
+		local scores = {}
+		local n = #orderList
+		for i, name in ipairs(orderList) do
+			scores[name] = (n - i + 1)
+		end
+		return scores
+	end
+
+	function Element:New(Idx, Config)
+		assert(Config.Title, "Priority - Missing Title")
+		assert(type(Config.Values) == "table", "Priority - Missing Values table")
+		Config.Callback = Config.Callback or function() end
+
+		local initialOrder = buildNormalizedOrder(Config.Values, Config.Default)
+		local Priority = {
+			Values = table.clone(Config.Values),
+			Value = initialOrder,
+			Scores = buildScores(initialOrder),
+			Expanded = (Config.Expanded == true),
+			MaxHeight = tonumber(Config.MaxHeight) or 252,
+			Callback = Config.Callback,
+			Type = "Priority",
+		}
+
+		local PrioFrame = Components.Element(Config.Title, Config.Description, self.Container, false, Config)
+		PrioFrame.LabelHolder.Size = UDim2.new(1, -24, 0, 0)
+		if PrioFrame.Header then PrioFrame.Header.LayoutOrder = 1 end
+		if PrioFrame.DescLabel then PrioFrame.DescLabel.LayoutOrder = 2 end
+
+		local holderLayout = PrioFrame.LabelHolder:FindFirstChildOfClass("UIListLayout")
+		if holderLayout then
+			holderLayout.Padding = UDim.new(0, 6)
+		end
+
+		Priority.SetTitle = PrioFrame.SetTitle
+		Priority.SetDesc = PrioFrame.SetDesc
+		Priority.Visible = PrioFrame.Visible
+		Priority.Elements = PrioFrame
+
+		local parentScroll = self.ScrollFrame
+
+		-- Collapsible Summary Bar (Title: Item1 > Item2 > Item3... + expand icon)
+		local SummaryBar = New("TextButton", {
+			Name = "PrioritySummaryBar",
+			Size = UDim2.new(1, 0, 0, 30),
+			BackgroundColor3 = Color3.fromRGB(28, 30, 36),
+			BackgroundTransparency = 0.08,
+			AutoButtonColor = false,
+			Text = "",
+			LayoutOrder = 3,
+			Parent = PrioFrame.LabelHolder,
+			ThemeTag = {
+				BackgroundColor3 = "DropdownFrame",
+			},
+		}, {
+			New("UICorner", { CornerRadius = UDim.new(0, 6) }),
+			New("UIStroke", {
+				Thickness = 1,
+				Transparency = 0.45,
+				ApplyStrokeMode = Enum.ApplyStrokeMode.Border,
+				Color = Color3.fromRGB(70, 74, 86),
+				ThemeTag = { Color = "InElementBorder" },
+			}),
+		})
+
+		local SummaryText = New("TextLabel", {
+			Name = "SummaryText",
+			FontFace = Font.new("rbxasset://fonts/families/GothamSSm.json", Enum.FontWeight.Regular, Enum.FontStyle.Normal),
+			Text = "",
+			TextSize = 12,
+			TextXAlignment = Enum.TextXAlignment.Left,
+			TextYAlignment = Enum.TextYAlignment.Center,
+			TextTruncate = Enum.TextTruncate.AtEnd,
+			BackgroundTransparency = 1,
+			Position = UDim2.fromOffset(10, 0),
+			Size = UDim2.new(1, -40, 1, 0),
+			Parent = SummaryBar,
+			ThemeTag = { TextColor3 = "SubText" },
+		})
+
+		local ToggleBadge = New("Frame", {
+			Name = "ToggleBadge",
+			Size = UDim2.fromOffset(22, 22),
+			AnchorPoint = Vector2.new(1, 0.5),
+			Position = UDim2.new(1, -5, 0.5, 0),
+			BackgroundColor3 = Color3.fromRGB(36, 38, 46),
+			BackgroundTransparency = 0.25,
+			Parent = SummaryBar,
+			ThemeTag = { BackgroundColor3 = "DialogButton" },
+		}, {
+			New("UICorner", { CornerRadius = UDim.new(0, 5) }),
+			New("UIStroke", {
+				Thickness = 1,
+				Transparency = 0.5,
+				ApplyStrokeMode = Enum.ApplyStrokeMode.Border,
+				Color = Color3.fromRGB(80, 84, 96),
+				ThemeTag = { Color = "InElementBorder" },
+			}),
+		})
+
+		local ToggleIcon = New("ImageLabel", {
+			Name = "Chevron",
+			Image = "rbxassetid://10709790948",
+			Size = UDim2.fromOffset(14, 14),
+			AnchorPoint = Vector2.new(0.5, 0.5),
+			Position = UDim2.fromScale(0.5, 0.5),
+			BackgroundTransparency = 1,
+			Rotation = Priority.Expanded and 0 or 180,
+			Parent = ToggleBadge,
+			ThemeTag = { ImageColor3 = "Text" },
+		})
+
+		-- Expandable List Container
+		local ROW_HEIGHT = 32
+		local ROW_PAD = 4
+		local ROW_STRIDE = ROW_HEIGHT + ROW_PAD
+
+		local ListPanel = New("Frame", {
+			Name = "PriorityListPanel",
+			Size = UDim2.new(1, 0, 0, 0),
+			BackgroundColor3 = Color3.fromRGB(16, 17, 21),
+			BackgroundTransparency = 0.12,
+			ClipsDescendants = true,
+			Visible = Priority.Expanded,
+			LayoutOrder = 4,
+			Parent = PrioFrame.LabelHolder,
+			ThemeTag = { BackgroundColor3 = "DialogHolder" },
+		}, {
+			New("UICorner", { CornerRadius = UDim.new(0, 7) }),
+			New("UIStroke", {
+				Thickness = 1,
+				Transparency = 0.5,
+				ApplyStrokeMode = Enum.ApplyStrokeMode.Border,
+				Color = Color3.fromRGB(52, 55, 65),
+				ThemeTag = { Color = "DropdownBorder" },
+			}),
+		})
+
+		local ListScroll = New("ScrollingFrame", {
+			Name = "RowsScroll",
+			Size = UDim2.new(1, -10, 1, -10),
+			Position = UDim2.fromOffset(5, 5),
+			BackgroundTransparency = 1,
+			BorderSizePixel = 0,
+			ScrollBarThickness = 3,
+			ScrollBarImageTransparency = 0.35,
+			CanvasSize = UDim2.fromOffset(0, 0),
+			ScrollingDirection = Enum.ScrollingDirection.Y,
+			Parent = ListPanel,
+		})
+
+		local rowsByName = {}
+		local dragState = {
+			active = false,
+			itemName = nil,
+			startY = 0,
+			moved = false,
+			prevParentScroll = nil,
+		}
+
+		local function updateSummary()
+			local prefix = tostring(Config.SummaryPrefix or Config.Title or "Priority")
+			SummaryText.Text = prefix .. ": " .. table.concat(Priority.Value, " > ")
+		end
+
+		local function updatePanelHeight()
+			local count = #Priority.Value
+			local contentH = math.max(0, count * ROW_HEIGHT + math.max(0, count - 1) * ROW_PAD)
+			ListScroll.CanvasSize = UDim2.fromOffset(0, contentH)
+			local panelH = math.min(Priority.MaxHeight, contentH + 10)
+			ListPanel.Size = UDim2.new(1, 0, 0, panelH)
+			ListScroll.ScrollingEnabled = (not dragState.active) and (contentH + 10 > Priority.MaxHeight)
+		end
+
+		local function refreshRowVisuals(animate)
+			local n = #Priority.Value
+			Priority.Scores = buildScores(Priority.Value)
+			for idxPos, name in ipairs(Priority.Value) do
+				local rowInfo = rowsByName[name]
+				if rowInfo and rowInfo.Frame then
+					local score = (n - idxPos + 1)
+					rowInfo.RankLabel.Text = tostring(idxPos)
+					if not rowInfo.ScoreBox:IsFocused() then
+						rowInfo.ScoreBox.Text = tostring(score)
+					end
+					local targetPos = UDim2.fromOffset(0, (idxPos - 1) * ROW_STRIDE)
+					if animate and dragState.itemName ~= name then
+						TweenService:Create(rowInfo.Frame, TweenInfo.new(0.12, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+							Position = targetPos,
+						}):Play()
+					elseif dragState.itemName ~= name then
+						rowInfo.Frame.Position = targetPos
+					end
+					rowInfo.Frame.ZIndex = (dragState.itemName == name) and 10 or 2
+					if rowInfo.Stroke then
+						if dragState.itemName == name then
+							rowInfo.Stroke.Color = Color3.fromRGB(245, 185, 35)
+							rowInfo.Stroke.Transparency = 0.05
+						else
+							rowInfo.Stroke.Color = Color3.fromRGB(58, 62, 74)
+							rowInfo.Stroke.Transparency = 0.5
+						end
+					end
+				end
+			end
+			updateSummary()
+			updatePanelHeight()
+		end
+
+		local function fireChanged()
+			local orderCopy = table.clone(Priority.Value)
+			local scoreCopy = table.clone(Priority.Scores)
+			Library:SafeCallback(Priority.Callback, orderCopy, scoreCopy)
+			Library:SafeCallback(Priority.Changed, orderCopy, scoreCopy)
+		end
+
+		local function applyNumericScoreEdit(itemName, rawText)
+			local num = tonumber(rawText)
+			if not num then
+				refreshRowVisuals(false)
+				return
+			end
+			local n = #Priority.Value
+			-- Build sortable list using current scores, replacing edited item with user's typed number
+			local items = {}
+			for i, name in ipairs(Priority.Value) do
+				local s = (name == itemName) and num or (n - i + 1)
+				table.insert(items, { name = name, score = s, isEdited = (name == itemName), origIdx = i })
+			end
+			table.sort(items, function(a, b)
+				if a.score ~= b.score then
+					return a.score > b.score
+				end
+				if a.isEdited ~= b.isEdited then
+					return a.isEdited
+				end
+				return a.origIdx < b.origIdx
+			end)
+			local newOrder = {}
+			for _, it in ipairs(items) do
+				table.insert(newOrder, it.name)
+			end
+			Priority.Value = newOrder
+			refreshRowVisuals(true)
+			fireChanged()
+		end
+
+		local function clearRows()
+			for _, info in pairs(rowsByName) do
+				if info.Frame then
+					info.Frame:Destroy()
+				end
+			end
+			table.clear(rowsByName)
+		end
+
+		local function buildRows()
+			clearRows()
+			local n = #Priority.Value
+			for idxPos, itemName in ipairs(Priority.Value) do
+				local rowFrame = New("Frame", {
+					Name = "Row_" .. itemName,
+					Size = UDim2.new(1, 0, 0, ROW_HEIGHT),
+					Position = UDim2.fromOffset(0, (idxPos - 1) * ROW_STRIDE),
+					BackgroundColor3 = Color3.fromRGB(27, 29, 35),
+					BackgroundTransparency = 0.05,
+					ZIndex = 2,
+					Parent = ListScroll,
+					ThemeTag = { BackgroundColor3 = "DropdownFrame" },
+				}, {
+					New("UICorner", { CornerRadius = UDim.new(0, 6) }),
+				})
+
+				local rowStroke = New("UIStroke", {
+					Thickness = 1,
+					Transparency = 0.5,
+					ApplyStrokeMode = Enum.ApplyStrokeMode.Border,
+					Color = Color3.fromRGB(58, 62, 74),
+					Parent = rowFrame,
+				})
+
+				-- Drag area covering left grip + badge + item label
+				local dragBtn = New("TextButton", {
+					Name = "DragArea",
+					Size = UDim2.new(1, -60, 1, 0),
+					Position = UDim2.fromOffset(0, 0),
+					BackgroundTransparency = 1,
+					Text = "",
+					AutoButtonColor = false,
+					ZIndex = 3,
+					Parent = rowFrame,
+				})
+
+				-- 6-dot drag grip (2x3 dots)
+				local gripHolder = New("Frame", {
+					Name = "Grip",
+					Size = UDim2.fromOffset(10, 14),
+					AnchorPoint = Vector2.new(0, 0.5),
+					Position = UDim2.new(0, 10, 0.5, 0),
+					BackgroundTransparency = 1,
+					ZIndex = 3,
+					Parent = dragBtn,
+				})
+				for rDot = 0, 2 do
+					for cDot = 0, 1 do
+						New("Frame", {
+							Size = UDim2.fromOffset(2, 2),
+							Position = UDim2.fromOffset(cDot * 5 + 1, rDot * 5 + 1),
+							BackgroundColor3 = Color3.fromRGB(130, 136, 150),
+							BackgroundTransparency = 0.15,
+							BorderSizePixel = 0,
+							ZIndex = 3,
+							Parent = gripHolder,
+						}, {
+							New("UICorner", { CornerRadius = UDim.new(1, 0) }),
+						})
+					end
+				end
+
+				-- Rank Badge (1, 2, 3...)
+				local rankBox = New("Frame", {
+					Name = "RankBox",
+					Size = UDim2.fromOffset(20, 20),
+					AnchorPoint = Vector2.new(0, 0.5),
+					Position = UDim2.new(0, 26, 0.5, 0),
+					BackgroundColor3 = Color3.fromRGB(14, 15, 19),
+					BackgroundTransparency = 0.05,
+					ZIndex = 3,
+					Parent = dragBtn,
+					ThemeTag = { BackgroundColor3 = "InputFocused" },
+				}, {
+					New("UICorner", { CornerRadius = UDim.new(0, 5) }),
+					New("UIStroke", {
+						Thickness = 1,
+						Transparency = 0.65,
+						ApplyStrokeMode = Enum.ApplyStrokeMode.Border,
+						Color = Color3.fromRGB(65, 70, 82),
+					}),
+				})
+
+				local rankLabel = New("TextLabel", {
+					Name = "RankLabel",
+					Size = UDim2.fromScale(1, 1),
+					BackgroundTransparency = 1,
+					FontFace = Font.new("rbxasset://fonts/families/GothamSSm.json", Enum.FontWeight.Bold, Enum.FontStyle.Normal),
+					Text = tostring(idxPos),
+					TextSize = 11,
+					ZIndex = 4,
+					Parent = rankBox,
+					ThemeTag = { TextColor3 = "Text" },
+				})
+
+				-- Item Name Label
+				local nameLabel = New("TextLabel", {
+					Name = "ItemName",
+					Size = UDim2.new(1, -56, 1, 0),
+					Position = UDim2.fromOffset(54, 0),
+					BackgroundTransparency = 1,
+					FontFace = Font.new("rbxasset://fonts/families/GothamSSm.json", Enum.FontWeight.Medium, Enum.FontStyle.Normal),
+					Text = itemName,
+					TextSize = 12,
+					TextXAlignment = Enum.TextXAlignment.Left,
+					TextTruncate = Enum.TextTruncate.AtEnd,
+					ZIndex = 3,
+					Parent = dragBtn,
+					ThemeTag = { TextColor3 = "Text" },
+				})
+
+				-- Right-side Editable Priority Number Box (highest number = top)
+				local scoreWrap = New("Frame", {
+					Name = "ScoreWrap",
+					Size = UDim2.fromOffset(48, 22),
+					AnchorPoint = Vector2.new(1, 0.5),
+					Position = UDim2.new(1, -6, 0.5, 0),
+					BackgroundColor3 = Color3.fromRGB(18, 19, 24),
+					BackgroundTransparency = 0.05,
+					ZIndex = 4,
+					Parent = rowFrame,
+					ThemeTag = { BackgroundColor3 = "InputFocused" },
+				}, {
+					New("UICorner", { CornerRadius = UDim.new(0, 5) }),
+					New("UIStroke", {
+						Thickness = 1,
+						Transparency = 0.4,
+						ApplyStrokeMode = Enum.ApplyStrokeMode.Border,
+						Color = Color3.fromRGB(78, 82, 96),
+						ThemeTag = { Color = "InElementBorder" },
+					}),
+				})
+
+				local scoreBox = New("TextBox", {
+					Name = "ScoreBox",
+					Size = UDim2.fromScale(1, 1),
+					BackgroundTransparency = 1,
+					FontFace = Font.new("rbxasset://fonts/families/GothamSSm.json", Enum.FontWeight.Medium, Enum.FontStyle.Normal),
+					Text = tostring(n - idxPos + 1),
+					TextSize = 12,
+					ClearTextOnFocus = false,
+					TextXAlignment = Enum.TextXAlignment.Center,
+					ZIndex = 5,
+					Parent = scoreWrap,
+					ThemeTag = { TextColor3 = "Text" },
+				})
+
+				AddSignal(scoreBox.FocusLost, function()
+					applyNumericScoreEdit(itemName, scoreBox.Text)
+				end)
+
+				AddSignal(dragBtn.InputBegan, function(input)
+					if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+						dragState.active = true
+						dragState.itemName = itemName
+						dragState.startY = input.Position.Y
+						dragState.moved = false
+						if parentScroll and parentScroll:IsA("ScrollingFrame") then
+							dragState.prevParentScroll = parentScroll.ScrollingEnabled
+							parentScroll.ScrollingEnabled = false
+						end
+						ListScroll.ScrollingEnabled = false
+						refreshRowVisuals(false)
+					end
+				end)
+
+				rowsByName[itemName] = {
+					Frame = rowFrame,
+					Stroke = rowStroke,
+					RankLabel = rankLabel,
+					NameLabel = nameLabel,
+					ScoreBox = scoreBox,
+				}
+			end
+
+			refreshRowVisuals(false)
+		end
+
+		AddSignal(UserInputService.InputChanged, function(input)
+			if not dragState.active or not dragState.itemName then return end
+			if input.UserInputType ~= Enum.UserInputType.MouseMovement and input.UserInputType ~= Enum.UserInputType.Touch then
+				return
+			end
+			local draggedInfo = rowsByName[dragState.itemName]
+			if not (draggedInfo and draggedInfo.Frame and draggedInfo.Frame.Parent) then return end
+
+			if math.abs(input.Position.Y - dragState.startY) >= 3 then
+				dragState.moved = true
+			end
+
+			local relY = input.Position.Y - ListScroll.AbsolutePosition.Y + ListScroll.CanvasPosition.Y
+			local maxY = math.max(0, (#Priority.Value - 1) * ROW_STRIDE)
+			draggedInfo.Frame.Position = UDim2.fromOffset(0, math.clamp(relY - ROW_HEIGHT * 0.5, 0, maxY))
+
+			local targetIdx = math.clamp(math.floor(relY / ROW_STRIDE) + 1, 1, #Priority.Value)
+			local curIdx = table.find(Priority.Value, dragState.itemName)
+			if curIdx and targetIdx ~= curIdx then
+				table.remove(Priority.Value, curIdx)
+				table.insert(Priority.Value, targetIdx, dragState.itemName)
+				refreshRowVisuals(true)
+			end
+		end)
+
+		AddSignal(UserInputService.InputEnded, function(input)
+			if not dragState.active then return end
+			if input.UserInputType ~= Enum.UserInputType.MouseButton1 and input.UserInputType ~= Enum.UserInputType.Touch then
+				return
+			end
+			local wasMoved = dragState.moved
+			dragState.active = false
+			dragState.itemName = nil
+			dragState.moved = false
+			if parentScroll and parentScroll:IsA("ScrollingFrame") then
+				parentScroll.ScrollingEnabled = (dragState.prevParentScroll == nil) and true or dragState.prevParentScroll
+			end
+			dragState.prevParentScroll = nil
+			refreshRowVisuals(true)
+			if wasMoved then
+				fireChanged()
+			end
+		end)
+
+		function Priority:SetExpanded(state)
+			Priority.Expanded = (state == true)
+			ListPanel.Visible = Priority.Expanded
+			ToggleIcon.Rotation = Priority.Expanded and 0 or 180
+			updatePanelHeight()
+		end
+
+		AddSignal(SummaryBar.MouseButton1Click, function()
+			Priority:SetExpanded(not Priority.Expanded)
+		end)
+
+		function Priority:GetOrder()
+			return table.clone(Priority.Value)
+		end
+
+		function Priority:GetRank(itemName)
+			local idx = table.find(Priority.Value, itemName)
+			return idx or 999
+		end
+
+		function Priority:GetPriority(itemName)
+			return Priority.Scores[itemName] or 0
+		end
+
+		function Priority:IsHigher(itemA, itemB)
+			return self:GetRank(itemA) < self:GetRank(itemB)
+		end
+
+		function Priority:SetValue(newVal, silent)
+			Priority.Value = buildNormalizedOrder(Priority.Values, newVal)
+			Priority.Scores = buildScores(Priority.Value)
+			refreshRowVisuals(false)
+			if not silent then
+				fireChanged()
+			end
+		end
+
+		function Priority:SetValues(newValues, silent)
+			if type(newValues) ~= "table" then return end
+			Priority.Values = table.clone(newValues)
+			Priority.Value = buildNormalizedOrder(Priority.Values, Priority.Value)
+			Priority.Scores = buildScores(Priority.Value)
+			buildRows()
+			if not silent then
+				fireChanged()
+			end
+		end
+
+		function Priority:OnChanged(Func)
+			Priority.Changed = Func
+			Func(table.clone(Priority.Value), table.clone(Priority.Scores))
+		end
+
+		function Priority:Destroy()
+			if dragState.active and parentScroll and parentScroll:IsA("ScrollingFrame") then
+				parentScroll.ScrollingEnabled = true
+			end
+			dragState.active = false
+			PrioFrame:Destroy()
+			Library.Options[Idx] = nil
+		end
+
+		buildRows()
+		Library.Options[Idx] = Priority
+		return Priority
+	end
+
+	return Element
+end)()
+
 local NotificationModule = Components.Notification
 NotificationModule:Init(GUI)
 
@@ -7467,6 +8080,10 @@ for _, ElementComponent in pairs(ElementsTable) do
 						Config.Default = Color3.fromHex(saved.hex)
 						Config.Transparency = saved.transparency or 0
 					end
+				elseif elType == "Priority" then
+					if type(saved) == "table" then
+						Config.Default = saved
+					end
 				end
 			else
 				-- Ghi nhận cấu hình ban đầu vào bộ nhớ đệm
@@ -7476,6 +8093,15 @@ for _, ElementComponent in pairs(ElementsTable) do
 						if type(v) == "string" then dict[v] = true end
 					end
 					Library.CachedConfig[Idx] = dict
+				elseif elType == "Priority" then
+					local arr = {}
+					local srcList = (type(Config.Default) == "table" and #Config.Default > 0) and Config.Default or Config.Values
+					if type(srcList) == "table" then
+						for _, v in ipairs(srcList) do
+							if type(v) == "string" then table.insert(arr, v) end
+						end
+					end
+					Library.CachedConfig[Idx] = arr
 				elseif elType == "Input" then
 					Library.CachedConfig[Idx] = tostring(Config.Default or "")
 				else
@@ -7521,6 +8147,16 @@ for _, ElementComponent in pairs(ElementsTable) do
 							transparency = element.Transparency or 0
 						}
 					end
+				elseif elType == "Priority" then
+					if type(newVal) == "table" then
+						local arr = {}
+						for _, v in ipairs(newVal) do
+							if type(v) == "string" then table.insert(arr, v) end
+						end
+						Library.CachedConfig[Idx] = arr
+					end
+					Library:TriggerAutoSave(true)
+					return
 				else
 					Library.CachedConfig[Idx] = newVal
 				end
@@ -7634,6 +8270,36 @@ local SaveManager = {} do
 
 
 				if SaveManager.Options[idx] then 
+
+
+					SaveManager.Options[idx]:SetValue(data.value)
+
+
+				end
+
+
+			end,
+
+
+		},
+
+
+		Priority = {
+
+
+			Save = function(idx, object)
+
+
+				return { type = "Priority", idx = idx, value = object.Value }
+
+
+			end,
+
+
+			Load = function(idx, data)
+
+
+				if SaveManager.Options[idx] and type(data.value) == "table" then
 
 
 					SaveManager.Options[idx]:SetValue(data.value)
@@ -9086,15 +9752,6 @@ Library.CreateWindow = function(self, Config)
 				stroke.Thickness = 1.5
 				stroke.Color = Color3.fromRGB(245, 185, 35)
 				stroke.Transparency = 0.2
-
-				local txt = Instance.new("TextLabel")
-				txt.Name = "IconTxt"
-				txt.Size = UDim2.fromScale(1, 1)
-				txt.BackgroundTransparency = 1
-				txt.Text = "🐱"
-				txt.TextSize = isMobile and 18 or 22
-				txt.TextColor3 = Color3.fromRGB(255, 255, 255)
-				txt.Parent = btn
 
 				local img = Instance.new("ImageLabel")
 				img.Name = "IconImg"
