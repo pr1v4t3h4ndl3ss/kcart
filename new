@@ -6541,7 +6541,7 @@ ElementsTable.Priority = (function()
 		local seen = {}
 
 		if type(rawInput) == "table" then
-			-- Detect array vs priority-score dictionary
+			-- Detect native array vs string-indexed JSON array ({"1": "A", "2": "B"}) vs priority-score dictionary
 			local isArray = (#rawInput > 0)
 			if isArray then
 				for _, name in ipairs(rawInput) do
@@ -6551,13 +6551,27 @@ ElementsTable.Priority = (function()
 					end
 				end
 			else
+				local indexedList = {}
 				local pairsList = {}
 				for k, v in pairs(rawInput) do
-					if type(k) == "string" and validSet[k] and tonumber(v) then
+					local idxNum = tonumber(k)
+					if idxNum and idxNum >= 1 and math.floor(idxNum) == idxNum and type(v) == "string" and validSet[v] then
+						table.insert(indexedList, { idx = idxNum, name = v })
+					elseif type(k) == "string" and validSet[k] and tonumber(v) then
 						table.insert(pairsList, { name = k, score = tonumber(v) })
 					end
 				end
-				if #pairsList > 0 then
+				if #indexedList > 0 then
+					table.sort(indexedList, function(a, b)
+						return a.idx < b.idx
+					end)
+					for _, item in ipairs(indexedList) do
+						if not seen[item.name] then
+							seen[item.name] = true
+							table.insert(result, item.name)
+						end
+					end
+				elseif #pairsList > 0 then
 					table.sort(pairsList, function(a, b)
 						if a.score ~= b.score then
 							return a.score > b.score
@@ -7990,14 +8004,42 @@ local function sanitizeForJson(val)
 	if typeof(val) == "EnumItem" then
 		return val.Name
 	elseif type(val) == "table" then
+		local n = #val
+		local isDenseArray = (n > 0)
+		if isDenseArray then
+			local count = 0
+			for k in pairs(val) do
+				count += 1
+				if type(k) ~= "number" or k < 1 or k > n or math.floor(k) ~= k then
+					isDenseArray = false
+					break
+				end
+			end
+			if count ~= n then
+				isDenseArray = false
+			end
+		end
 		local clean = {}
-		for k, v in pairs(val) do
-			if typeof(v) == "EnumItem" then
-				clean[tostring(k)] = v.Name
-			elseif type(v) == "table" then
-				clean[tostring(k)] = sanitizeForJson(v)
-			elseif type(v) == "string" or type(v) == "number" or type(v) == "boolean" then
-				clean[tostring(k)] = v
+		if isDenseArray then
+			for i = 1, n do
+				local v = val[i]
+				if typeof(v) == "EnumItem" then
+					table.insert(clean, v.Name)
+				elseif type(v) == "table" then
+					table.insert(clean, sanitizeForJson(v))
+				elseif type(v) == "string" or type(v) == "number" or type(v) == "boolean" then
+					table.insert(clean, v)
+				end
+			end
+		else
+			for k, v in pairs(val) do
+				if typeof(v) == "EnumItem" then
+					clean[tostring(k)] = v.Name
+				elseif type(v) == "table" then
+					clean[tostring(k)] = sanitizeForJson(v)
+				elseif type(v) == "string" or type(v) == "number" or type(v) == "boolean" then
+					clean[tostring(k)] = v
+				end
 			end
 		end
 		return clean
@@ -8155,6 +8197,10 @@ for _, ElementComponent in pairs(ElementsTable) do
 						end
 						Library.CachedConfig[Idx] = arr
 					end
+					Library:TriggerAutoSave(true)
+					return
+				elseif elType == "Input" then
+					Library.CachedConfig[Idx] = tostring(newVal or "")
 					Library:TriggerAutoSave(true)
 					return
 				else
