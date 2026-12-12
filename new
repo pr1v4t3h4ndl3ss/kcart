@@ -1,3 +1,5 @@
+--new
+
 local Lighting = game:GetService("Lighting")
 local RunService = game:GetService("RunService")
 local LocalPlayer = game:GetService("Players").LocalPlayer
@@ -8064,15 +8066,23 @@ function Library:TriggerAutoSave(instant)
 	end
 
 	if instant == true then
-		if self.SaveDebounce then task.cancel(self.SaveDebounce) self.SaveDebounce = nil end
+		if self.SaveDebounce then
+			local oldThread = self.SaveDebounce
+			self.SaveDebounce = nil
+			pcall(task.cancel, oldThread)
+		end
 		doWrite()
 		return
 	end
 
-	if self.SaveDebounce then task.cancel(self.SaveDebounce) end
-	self.SaveDebounce = task.delay(0.3, function()
-		doWrite()
+	if self.SaveDebounce then
+		local oldThread = self.SaveDebounce
 		self.SaveDebounce = nil
+		pcall(task.cancel, oldThread)
+	end
+	self.SaveDebounce = task.delay(0.3, function()
+		self.SaveDebounce = nil
+		doWrite()
 	end)
 end
 
